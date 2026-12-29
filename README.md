@@ -1,5 +1,8 @@
 # KISS TNC 1.3 pour F4HWN Fusion 8.0.0
 
+L’application KISS TNC est l’œuvre de Johan Denoyer, F4WAT ([jdenoy](https://github.com/jdenoy)),
+pour le firmware d’Armel, F4HWN. Ce dépôt n’y ajoute que le port K‑Plug.
+
 Cette adaptation de [KISS TNC 1.1 du tag v8.0.0](https://github.com/armel/uv-k1-k5v3-firmware-custom/tree/v8.0.0/App/apps/kisstnc)
 ajoute la prise K‑Plug à l’USB‑C sur UV‑K1 et UV‑K5 V3. Les sources de
 l’application, les en-têtes de l’API, les outils de création du paquet et le
