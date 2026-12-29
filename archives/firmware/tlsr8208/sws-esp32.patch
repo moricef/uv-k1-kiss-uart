@@ -1,0 +1,220 @@
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+index 89ffedb..dde0310 100644
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -1,3 +1,9 @@
+ idf_component_register(SRCS "swire_rmt.c" "main.c"
+                        INCLUDE_DIRS "."
+                        REQUIRES esp_driver_gpio esp_driver_rmt esp_timer)
++if(DEFINED SWS_GPIO)
++    target_compile_definitions(${COMPONENT_LIB} PRIVATE SWS_GPIO=${SWS_GPIO})
++endif()
++if(DEFINED ALLOW_FLASH_WRITE)
++    target_compile_definitions(${COMPONENT_LIB} PRIVATE ALLOW_FLASH_WRITE=${ALLOW_FLASH_WRITE})
++endif()
+diff --git a/main/main.c b/main/main.c
+index ede8a6b..6b251fa 100644
+--- a/main/main.c
++++ b/main/main.c
+@@ -28,6 +28,18 @@
+ #define REG_SWIRE_CLK_DIV 0x00b2
+ #define REG_SWIRE_ID 0x00b3
+ #define REG_CPU_CTRL 0x0602
++#define REG_CHIP_ID 0x007d /* revision, id low, id high */
++#define CHIP_ID_TLSR8208 0x5591
++/* Reply unit of 32 system clocks: short/long pulses stay on either side of the
++ * 2.5 us threshold from 16 to 48 MHz. */
++#define SWIRE_REPLY_DIV 32
++
++#ifndef SWS_GPIO
++#define SWS_GPIO 4
++#endif
++#ifndef ALLOW_FLASH_WRITE
++#define ALLOW_FLASH_WRITE 0
++#endif
+ 
+ #define MSPI_CTRL_CS 0x01
+ #define MSPI_CTRL_SDO 0x02
+@@ -58,9 +70,9 @@ typedef struct {
+ } swire_config_t;
+ 
+ static swire_config_t g_cfg = {
+-    .swire_gpio = GPIO_NUM_4,
+-    .swire_input_gpio = GPIO_NUM_21,
+-    .reset_gpio = GPIO_NUM_5,
++    .swire_gpio = SWS_GPIO,
++    .swire_input_gpio = SWS_GPIO,
++    .reset_gpio = GPIO_NUM_NC,
+     .address_len = 3,
+     .msb_first = true,
+     .edge_sync_read = false,
+@@ -381,7 +393,6 @@ static esp_err_t flash_program_page(uint32_t addr, const uint8_t *bytes, size_t
+     flash_addr_bytes(header, SPI_FLASH_PAGE_PROGRAM, addr);
+ 
+     ESP_RETURN_ON_ERROR(flash_wait_ready(1000), APP_TAG, "flash busy before write");
+-    ESP_RETURN_ON_ERROR(flash_unlock(), APP_TAG, "flash unlock before write failed");
+     ESP_RETURN_ON_ERROR(flash_write_enable(), APP_TAG, "flash write enable failed");
+     ESP_RETURN_ON_ERROR(flash_select(true), APP_TAG, "flash select failed");
+     ESP_RETURN_ON_ERROR(mspi_write_each_byte(header, sizeof(header)), APP_TAG, "flash write header failed");
+@@ -396,7 +407,6 @@ static esp_err_t flash_erase_sector(uint32_t addr)
+     flash_addr_bytes(header, SPI_FLASH_SECTOR_ERASE, addr & ~(FLASH_SECTOR_SIZE - 1U));
+ 
+     ESP_RETURN_ON_ERROR(flash_wait_ready(1000), APP_TAG, "flash busy before erase");
+-    ESP_RETURN_ON_ERROR(flash_unlock(), APP_TAG, "flash unlock before erase failed");
+     ESP_RETURN_ON_ERROR(flash_write_enable(), APP_TAG, "flash write enable failed");
+     ESP_RETURN_ON_ERROR(flash_select(true), APP_TAG, "flash select failed");
+     ESP_RETURN_ON_ERROR(mspi_write_each_byte(header, sizeof(header)), APP_TAG, "flash sector erase command failed");
+@@ -922,8 +932,7 @@ static void handle_activate(char *args)
+         return;
+     }
+ 
+-    esp_err_t err = target_reset_pulse(reset_ms);
+-    if (err != ESP_OK) {
++    if (reset_ms > 0 && target_reset_pulse(reset_ms) != ESP_OK) {
+         printf("ERR reset GPIO is disabled\r\n");
+         return;
+     }
+@@ -932,18 +941,30 @@ static void handle_activate(char *args)
+ 
+     uint32_t attempts = 0;
+     int64_t end_time_us = esp_timer_get_time() + ((int64_t)window_ms * 1000);
+-    while (esp_timer_get_time() < end_time_us) {
+-        telink_cpu_stop();
+-        attempts++;
++    uint8_t id[3] = {0};
++    bool found = false;
++    /* Without a reset line the target may be asleep: retry until its ID reads
++     * back twice with the same plausible value. */
++    while (!found && esp_timer_get_time() < end_time_us) {
++        for (int i = 0; i < 10; i++) {
++            telink_cpu_stop();
++            attempts++;
++        }
++        uint8_t again[3] = {0};
++        telink_write_u8(REG_SWIRE_CLK_DIV, SWIRE_REPLY_DIV);
++        found = telink_read_bytes(REG_CHIP_ID, id, 3) == ESP_OK &&
++                telink_read_bytes(REG_CHIP_ID, again, 3) == ESP_OK &&
++                memcmp(id, again, 3) == 0 && (id[2] == 0x55 || id[2] == 0x53);
++        vTaskDelay(1);
+     }
+ 
+-    esp_err_t clk_err = telink_write_u8(REG_SWIRE_CLK_DIV, 50);
+-
+-    printf("OK activate reset=%" PRIu32 "ms break=200us window=%" PRIu32 "ms stops=%" PRIu32 " swire_clk_div=%s\r\n",
+-           reset_ms,
+-           window_ms,
+-           attempts,
+-           clk_err == ESP_OK ? "50" : "ERR");
++    if (!found) {
++        printf("ERR no reply from target after %" PRIu32 " attempts\r\n", attempts);
++        return;
++    }
++    unsigned chip = id[1] | (id[2] << 8);
++    printf("OK chip_id=0x%04X rev=0x%02X%s attempts=%" PRIu32 "\r\n", chip, id[0],
++           chip == CHIP_ID_TLSR8208 ? " TLSR8208" : "", attempts);
+ }
+ 
+ static void handle_sws_test(char *args)
+@@ -1238,6 +1259,24 @@ static void handle_flash(char *args)
+         return;
+     }
+ 
++    if (ALLOW_FLASH_WRITE && (strcmp(action, "erase-chip") == 0 || strcmp(action, "wren-test") == 0)) {
++        printf("ERR refused\r\n");
++        return;
++    }
++    if (strcmp(action, "write") == 0 || strcmp(action, "erase-sector") == 0) {
++        /* Firmware area only: settings and the MAC address live above it. */
++        uint32_t end = args ? strtoul(args, NULL, 0) : UINT32_MAX;
++        if (end >= 0x10000 || (end & 0x7f)) {
++            printf("ERR address refused\r\n");
++            return;
++        }
++    }
++    if (!ALLOW_FLASH_WRITE && (strcmp(action, "write") == 0 || strcmp(action, "erase-sector") == 0 ||
++                              strcmp(action, "erase-chip") == 0 || strcmp(action, "wren-test") == 0)) {
++        printf("ERR read-only build\r\n");
++        return;
++    }
++
+     if (strcmp(action, "id") == 0) {
+         err = flash_read_response(SPI_FLASH_READ_JEDEC_ID, bytes, 3);
+         if (err == ESP_OK) {
+diff --git a/main/swire_rmt.c b/main/swire_rmt.c
+index 44726f0..676c1f7 100644
+--- a/main/swire_rmt.c
++++ b/main/swire_rmt.c
+@@ -12,6 +12,7 @@
+ #include "esp_timer.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/queue.h"
++#include "soc/soc_caps.h"
+ 
+ #define SWIRE_RMT_TAG "swire-rmt"
+ #define SWIRE_RMT_RESOLUTION_HZ 10000000
+@@ -198,7 +199,7 @@ static esp_err_t install_rmt(void)
+         .gpio_num = g_cfg.gpio,
+         .clk_src = RMT_CLK_SRC_DEFAULT,
+         .resolution_hz = SWIRE_RMT_RESOLUTION_HZ,
+-        .mem_block_symbols = 48,
++        .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
+         .trans_queue_depth = 4,
+         .flags.invert_out = false,
+         .flags.with_dma = false,
+@@ -210,7 +211,7 @@ static esp_err_t install_rmt(void)
+         .gpio_num = g_cfg.input_gpio,
+         .clk_src = RMT_CLK_SRC_DEFAULT,
+         .resolution_hz = SWIRE_RMT_RESOLUTION_HZ,
+-        .mem_block_symbols = 48,
++        .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
+         .flags.invert_in = false,
+         .flags.with_dma = false,
+     };
+@@ -277,6 +278,8 @@ static void append_master_byte(rmt_symbol_word_t *symbols, size_t *symbol_count,
+     append_swire_bit(symbols, symbol_count, false);
+ }
+ 
++static portMUX_TYPE g_tx_lock = portMUX_INITIALIZER_UNLOCKED;
++
+ static esp_err_t tx_symbols(const rmt_symbol_word_t *symbols, size_t symbol_count)
+ {
+     if (symbols == NULL || symbol_count == 0) {
+@@ -285,21 +288,24 @@ static esp_err_t tx_symbols(const rmt_symbol_word_t *symbols, size_t symbol_coun
+ 
+     if (SWIRE_FORCE_GPIO_TX) {
+         gpio_manual_begin();
++        /* Symbol durations are RMT ticks. Interrupts would distort the bits. */
++        portENTER_CRITICAL(&g_tx_lock);
+         for (size_t i = 0; i < symbol_count; i++) {
+             if (symbols[i].level0 == 0) {
+                 swire_rmt_drive_low();
+             } else {
+                 swire_rmt_release();
+             }
+-            delay_us(symbols[i].duration0);
++            delay_us(symbols[i].duration0 / SWIRE_RMT_TICKS_PER_US);
+ 
+             if (symbols[i].level1 == 0) {
+                 swire_rmt_drive_low();
+             } else {
+                 swire_rmt_release();
+             }
+-            delay_us(symbols[i].duration1);
++            delay_us(symbols[i].duration1 / SWIRE_RMT_TICKS_PER_US);
+         }
++        portEXIT_CRITICAL(&g_tx_lock);
+         gpio_manual_end();
+         return ESP_OK;
+     }
+diff --git a/sdkconfig.defaults b/sdkconfig.defaults
+index 396db06..f5519bf 100644
+--- a/sdkconfig.defaults
++++ b/sdkconfig.defaults
+@@ -1,4 +1,6 @@
+ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+ CONFIG_ESPTOOLPY_MONITOR_BAUD=115200
+ CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+-CONFIG_LOG_DEFAULT_LEVEL_INFO=y
++CONFIG_LOG_DEFAULT_LEVEL_WARN=y
++CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
++CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288

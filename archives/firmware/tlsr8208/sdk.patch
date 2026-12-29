@@ -1,0 +1,222 @@
+--- a/b80_ble_sdk/vendor/8208_module/app.c
++++ b/b80_ble_sdk/vendor/8208_module/app.c
+@@ -33,10 +33,10 @@
+ 
+ 
+ #define MY_APP_ADV_CHANNEL			BLT_ENABLE_ADV_ALL
+-#define MY_ADV_INTERVAL_MIN			ADV_INTERVAL_30MS
+-#define MY_ADV_INTERVAL_MAX			ADV_INTERVAL_35MS
++#define MY_ADV_INTERVAL_MIN			ADV_INTERVAL_100MS
++#define MY_ADV_INTERVAL_MAX			ADV_INTERVAL_100MS
+ 
+-#define MY_RF_POWER_INDEX			RF_POWER_P2p87dBm
++#define MY_RF_POWER_INDEX			at_power()
+ 
+ #define MY_DIRECT_ADV_TMIE			10000000
+ 
+@@ -71,17 +71,13 @@
+ /**
+  * @brief	BLE Advertising data
+  */
+-const u8	tbl_advData[] = {
+-	 0x05,  DT_COMPLETE_LOCAL_NAME, 				'e', 'M', 'o', 'd',
+-	 0x02,	 DT_FLAGS, 								0x05, 					// BLE limited discoverable mode and BR/EDR not supported
+-};
++/* Advertise KISS. The complete local name is in the scan response. */
++const u8 tbl_advData[] = {2, 0x01, 0x06, 17, 0x07, KISS_UUID(1)};
+ 
+ /**
+  * @brief	BLE Scan Response Packet data
+  */
+-const u8	tbl_scanRsp [] = {
+-	0x08,  DT_COMPLETE_LOCAL_NAME, 				'e', 'M', 'o', 'd', 'u', 'l', 'e',
+-};
++/* at_scan: the name is a setting. */
+ 
+ 
+ u8 	ui_ota_is_working = 0;
+@@ -95,7 +91,8 @@
+  */
+ void entry_ota_mode(void)
+ {
+-	bls_ota_setTimeout(15 * 1000 * 1000); //set OTA timeout  15 seconds
++	blc_ota_setOtaProcessTimeout(120);
++	ota_started();
+ 
+ 	#if(UI_LED_ENABLE)
+ 		gpio_set_output_en(GPIO_LED_BLUE, 1);  //output enable
+@@ -110,6 +107,7 @@
+  */
+ void show_ota_result(int result)
+ {
++	ota_ended();
+ 
+ 	#if(1 && UI_LED_ENABLE)
+ 		gpio_set_output_en(GPIO_LED_BLUE, 1);
+@@ -358,7 +356,8 @@
+ 	blc_gap_peripheral_init();    //gap initialization
+ 
+ 	/* GATT Initialization */
+-	my_gatt_init();
++	at_load();
++	my_att_init();
+ 
+ 	/* L2CAP Initialization */
+ 	blc_l2cap_register_handler(blc_l2cap_packet_receive);
+@@ -400,7 +399,7 @@
+ 
+ 
+ 	bls_ll_setAdvData( (u8 *)tbl_advData, sizeof(tbl_advData) );
+-	bls_ll_setScanRspData( (u8 *)tbl_scanRsp, sizeof(tbl_scanRsp));
++	bls_ll_setScanRspData(at_scan, at_scan[0] + 1);
+ 
+ 	bls_ll_setAdvEnable(BLC_ADV_ENABLE);  //adv enable
+ 
+@@ -436,7 +435,7 @@
+ 	Tr_SetUartTxDone();
+ 	extern int rx_from_uart_cb (void);
+ 	extern int tx_to_uart_cb (void);
+-	blc_register_hci_handler(rx_from_uart_cb, tx_to_uart_cb);				//customized uart handler
++	/* UART is serviced by bridge_poll in the main loop. */
+ 
+ 
+ 	extern int controller_event_handler(u32 h, u8 *para, int n);
+@@ -478,6 +477,7 @@
+ 	bls_ota_registerStartCmdCb(entry_ota_mode);
+ 	bls_ota_registerResultIndicateCb(show_ota_result);
+ #endif
++	power_init();
+ 
+ }
+ 
+@@ -583,6 +583,7 @@
+ 	app_power_management();
+ 
+ #if(TELINK_SPP_SERVICE_ENABLE)	
+-	spp_restart_proc();
++	bridge_poll();
++	power_poll();
+ #endif
+ }
+--- a/b80_ble_sdk/vendor/8208_module/app_config.h
++++ b/b80_ble_sdk/vendor/8208_module/app_config.h
+@@ -28,15 +28,15 @@
+ /**
+  *  @brief  Feature select in BLE Module project
+  */
+-#define FLASH_SIZE_OPTION							FLASH_SIZE_OPTION_512K //very important, user need confirm !!!
+-#define BLE_MODULE_SECURITY_ENABLE      					1
++#define FLASH_SIZE_OPTION							FLASH_SIZE_OPTION_128K //very important, user need confirm !!!
++#define BLE_MODULE_SECURITY_ENABLE      					0
+ #define BLE_MODULE_OTA_ENABLE				1
+ 
+ /* firmware signature check */
+ #define FIRMWARES_SIGNATURE_ENABLE     		 		0
+ 
+ /* Power Management */
+-#define BLE_MODULE_PM_ENABLE							1
++#define BLE_MODULE_PM_ENABLE							0
+ #define PM_DEEPSLEEP_RETENTION_ENABLE         0
+ 
+ 
+@@ -45,10 +45,10 @@
+ /**
+  *  @brief  UI Configuration
+  */
+-#define UI_LED_ENABLE					1
++#define UI_LED_ENABLE					0
+ #define TELINK_SPP_SERVICE_ENABLE			1
+-#define BLE_MODULE_INDICATE_DATA_TO_MCU		1
+-#define BATT_CHECK_ENABLE       			1   //enable or disable battery voltage detection
++#define BLE_MODULE_INDICATE_DATA_TO_MCU		0
++#define BATT_CHECK_ENABLE       			0   //enable or disable battery voltage detection
+ 
+ 
+ 
+@@ -87,18 +87,10 @@
+ 
+ //////////////////////////// MODULE PM GPIO	/////////////////////////////////
+ #define GPIO_WAKEUP_MODULE					GPIO_PD5   //mcu wakeup module
+-#define	PD5_FUNC							AS_GPIO
+-#define PD5_INPUT_ENABLE					1
+-#define	PD5_OUTPUT_ENABLE					0
+-#define	PD5_DATA_OUT						0
+ #define GPIO_WAKEUP_MODULE_HIGH				gpio_setup_up_down_resistor(GPIO_WAKEUP_MODULE, PM_PIN_PULLUP_10K);
+ #define GPIO_WAKEUP_MODULE_LOW				gpio_setup_up_down_resistor(GPIO_WAKEUP_MODULE, PM_PIN_PULLDOWN_100K);
+ 
+ #define GPIO_WAKEUP_MCU						GPIO_PD6  //module wakeup mcu
+-#define	PD6_FUNC							AS_GPIO
+-#define PD6_INPUT_ENABLE					1
+-#define	PD6_OUTPUT_ENABLE					1
+-#define	PD6_DATA_OUT						0
+ #define GPIO_WAKEUP_MCU_HIGH				do{gpio_set_output_en(GPIO_WAKEUP_MCU, 1); gpio_write(GPIO_WAKEUP_MCU, 1);}while(0)
+ #define GPIO_WAKEUP_MCU_LOW					do{gpio_set_output_en(GPIO_WAKEUP_MCU, 1); gpio_write(GPIO_WAKEUP_MCU, 0);}while(0)
+ #define GPIO_WAKEUP_MCU_FLOAT				do{gpio_set_output_en(GPIO_WAKEUP_MCU, 0); gpio_write(GPIO_WAKEUP_MCU, 0);}while(0)
+@@ -158,11 +150,11 @@
+  *												*
+  *	UART_DATA_LEN = SPP_TXFIFO_SIZE - 2.		*
+  * ---------------------------------------------*/
+-#define SPP_RXFIFO_SIZE		64
+-#define SPP_RXFIFO_NUM		2
++#define SPP_RXFIFO_SIZE		80
++#define SPP_RXFIFO_NUM		16
+ 
+ #define SPP_TXFIFO_SIZE		64
+-#define SPP_TXFIFO_NUM		8
++#define SPP_TXFIFO_NUM		2
+ 
+ #define UART_DATA_LEN    64      // data max 252
+ typedef struct{
+@@ -170,9 +162,17 @@
+     unsigned char data[UART_DATA_LEN];
+ }uart_data_t;
+ 
+-#define UART_TX_PIN 		  GPIO_PB4
+-#define UART_RX_PIN 		  GPIO_PB5
+-#define UART_BAUD_RATE  115200
++#if !defined(UART_TX_PIN) || !defined(UART_RX_PIN)
++#error "Set UART_TX_PIN and UART_RX_PIN"
++#endif
++#include "at.h"
++#define UART_BAUD_RATE at_baud()
++#define UART_CONVERT(...) __VA_ARGS__ /* this SDK has a single UART */
++
++void power_init(void);
++void power_poll(void);
++void ota_started(void);
++void ota_ended(void);
+ /**
+  *  @brief  Definition for gpio debug
+  */
+--- a/b80_ble_sdk/vendor/8208_module/main.c
++++ b/b80_ble_sdk/vendor/8208_module/main.c
+@@ -46,8 +46,12 @@
+ 	if (dma_chn_irq_status_get() & FLD_DMA_CHN_UART_RX) {
+ 		dma_chn_irq_status_clr(FLD_DMA_CHN_UART_RX);
+ 		u8* w = spp_rx_fifo.p + (spp_rx_fifo.wptr & (spp_rx_fifo.num - 1)) * spp_rx_fifo.size;
+-		if (w[0] != 0) {
+-			my_fifo_next(&spp_rx_fifo);
++		if (w[0] != 0 || w[1] != 0) {
++			/* Reserve the current DMA slot until the main loop has space. */
++			if ((u8)(spp_rx_fifo.wptr - spp_rx_fifo.rptr) < spp_rx_fifo.num - 1)
++				my_fifo_next(&spp_rx_fifo);
++			else
++				bridge_rx_overflow = 1;
+ 			u8* p = spp_rx_fifo.p + (spp_rx_fifo.wptr & (spp_rx_fifo.num - 1)) * spp_rx_fifo.size;
+ 			reg_dma_uart_rx_addr = (u16) ((u32) p); //switch uart RX dma address
+ 		}
+@@ -70,12 +74,10 @@
+ #endif
+ int main(void)
+ {
+-	#if (BLE_MODULE_PM_ENABLE)
+-		blc_pm_select_internal_32k_crystal();
+-	#endif
++	blc_pm_select_internal_32k_crystal(); /* needed for power-off */
+ 
+ 	#if (BLE_MODULE_OTA_ENABLE && (FLASH_SIZE_OPTION == FLASH_SIZE_OPTION_128K))
+-		blc_ota_setFirmwareSizeAndBootAddress(48, MULTI_BOOT_ADDR_0x10000);
++		blc_ota_setFirmwareSizeAndBootAddress(60, MULTI_BOOT_ADDR_0x10000);
+ 	#endif
+ 
+ 	cpu_wakeup_init(EXTERNAL_XTAL_24M);

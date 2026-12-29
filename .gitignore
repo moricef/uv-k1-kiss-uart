@@ -1,0 +1,10 @@
+/build/
+__pycache__/
+/App/apps/kisstnc/*.app
+/App/apps/kisstnc/*.elf
+/App/apps/kisstnc/*.map
+/App/apps/kisstnc/*.bin
+/App/apps/kisstnc/kisstnc_assets.h
+# Copies de sauvegarde (la flash LilyGo peut contenir des mots de passe) et photos
+/sauvegardes/
+/photos/
