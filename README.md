@@ -4,7 +4,7 @@ KISS TNC transforme un Quansheng UV‑K1 ou UV‑K5 V3 en TNC KISS pour APRS et 
 Cette version ajoute la prise K‑Plug à l’USB‑C : le poste peut alors dialoguer avec un câble de
 programmation ou un adaptateur Bluetooth.
 
-**Télécharger : [KISSTNC.app](https://github.com/moricef/uv-k1-kiss-uart/releases/latest/download/KISSTNC.app)**
+**Télécharger : [KISSTNC.zip](https://github.com/moricef/uv-k1-kiss-uart/releases/latest/download/KISSTNC.zip)**
 
 ## D’où vient cette application
 
@@ -24,7 +24,7 @@ compatible Web Serial (Chrome, Edge, Brave, Opera ou Firefox 151+). Si le poste 
 d’abord les [notes de la version 8.0.0](https://github.com/armel/uv-k1-k5v3-firmware-custom/releases/tag/v8.0.0),
 sauvegarde de la calibration comprise.
 
-1. Télécharger [KISSTNC.app](https://github.com/moricef/uv-k1-kiss-uart/releases/latest/download/KISSTNC.app).
+1. Télécharger [KISSTNC.zip](https://github.com/moricef/uv-k1-kiss-uart/releases/latest/download/KISSTNC.zip) et le décompresser : il contient `KISSTNC.app`.
 2. Allumer le poste normalement (pas en mode DFU) et le relier à l’ordinateur.
 3. Ouvrir [UV Studio](https://armel.github.io/uvstudio/), rubrique **Apps**, et connecter la radio.
 4. Onglet **Communauté**, bouton **Installer un .app** : choisir `KISSTNC.app` dans **Fichier app (.app)**, puis
