@@ -1,19 +1,39 @@
 # KISS TNC 1.3 pour F4HWN Fusion 8.0.0
 
-L’application KISS TNC est l’œuvre de Johan Denoyer, F4WAT ([jdenoy](https://github.com/jdenoy)),
-pour le firmware d’Armel, F4HWN. Ce dépôt n’y ajoute que le port K‑Plug.
+KISS TNC transforme un Quansheng UV‑K1 ou UV‑K5 V3 en TNC KISS pour APRS et packet AFSK 1 200 bauds.
+Cette version ajoute la prise K‑Plug à l’USB‑C : le poste peut alors dialoguer avec un câble de
+programmation ou un adaptateur Bluetooth.
 
-Cette adaptation de [KISS TNC 1.1 du tag v8.0.0](https://github.com/armel/uv-k1-k5v3-firmware-custom/tree/v8.0.0/App/apps/kisstnc)
-ajoute la prise K‑Plug à l’USB‑C sur UV‑K1 et UV‑K5 V3. Les sources de
-l’application, les en-têtes de l’API, les outils de création du paquet et le
-modèle audio des tests sont inclus. La compilation et les tests se font sans
-compiler, charger ni modifier le firmware résident.
+**Télécharger : [KISSTNC.app](https://github.com/moricef/uv-k1-kiss-uart/releases/latest/download/KISSTNC.app)**
 
-Le fichier à installer comme application dans Fusion est
-[`build/Apps/KISSTNC.app`](build/Apps/KISSTNC.app). Il garde le nom
-`KISS TNC` pour la mise à jour et la relance. Installer une seule copie portant
-ce nom. Sur la radio, il faut un firmware compatible avec l’API d’applications
-de niveau 3, la capacité `APP_CAP_SERIAL` et le port choisi.
+## D’où vient cette application
+
+- **KISS TNC** est l’œuvre de Johan Denoyer, F4WAT ([jdenoy](https://github.com/jdenoy)).
+- Elle fait partie du **firmware Fusion** d’Armel, F4HWN ([armel](https://github.com/armel/uv-k1-k5v3-firmware-custom)),
+  qui fournit aussi le chargeur d’applications.
+- Ce dépôt part de [KISS TNC 1.1 du tag v8.0.0](https://github.com/armel/uv-k1-k5v3-firmware-custom/tree/v8.0.0/App/apps/kisstnc)
+  et n’y ajoute que le port K‑Plug : choix du port (touche **4**) et du débit (touche **5**).
+
+C’est une version modifiée, non officielle, sans lien avec le catalogue de F4HWN. La version 1.1 du catalogue ne
+gère que l’USB.
+
+## Installation avec UV Studio
+
+Il faut un UV‑K1 ou un UV‑K5 V3 sous **Fusion v8.0.0**, un câble USB‑C de données et un navigateur de bureau
+compatible Web Serial (Chrome, Edge, Brave, Opera ou Firefox 151+). Si le poste n’a pas encore ce firmware, suivre
+d’abord les [notes de la version 8.0.0](https://github.com/armel/uv-k1-k5v3-firmware-custom/releases/tag/v8.0.0),
+sauvegarde de la calibration comprise.
+
+1. Télécharger [KISSTNC.app](https://github.com/moricef/uv-k1-kiss-uart/releases/latest/download/KISSTNC.app).
+2. Allumer le poste normalement (pas en mode DFU) et le relier à l’ordinateur.
+3. Ouvrir [UV Studio](https://armel.github.io/uvstudio/), rubrique **Apps**, et connecter la radio.
+4. Onglet **Communauté**, bouton **Installer un .app** : choisir `KISSTNC.app` dans **Fichier app (.app)**, puis
+   **Installer l’app**.
+5. Sur le poste, ouvrir le menu des applications avec **F** puis **7**, choisir `KISS TNC` et appuyer sur **M**.
+
+L’application garde le nom `KISS TNC` : n’en installer qu’une seule copie. Si la version 1.1 du catalogue est déjà
+présente, la mettre à jour avec ce fichier ou la supprimer d’abord. Réinstaller ensuite KISS TNC depuis le catalogue
+officiel ferait perdre le port K‑Plug.
 
 ## Utilisation
 
@@ -110,13 +130,15 @@ Le contrôle final relit le débit après reconnexion au même appareil.
 Pour revenir à 9 600 bauds, utiliser la même commande avec `BAUD=9600`.
 Le réglage sur le K1 reste indépendant.
 
-### Firmware KISS libre pour le kit (27/12/2026)
+### Firmware KISS libre pour le kit
 
-Le kit BT425 / LT807 (carte `LT-BT8208B-V1.1`) fonctionne avec le firmware de
-[`archives/firmware/tlsr8208`](archives/firmware/tlsr8208/README.md). Il s'annonce `K1 KISS` et APRS
-Connect s'y connecte directement par un canal Bluetooth LE TNC (KISS, port 0),
-sans passerelle. Les paragraphes sur `TIDRADIO KIT`, les commandes AT et les
-cibles `make bt-*` concernent le firmware d'origine.
+Le kit BT425 / LT807 (carte `LT-BT8208B-V1.1`) a son propre firmware KISS, qui s’installe par Bluetooth depuis
+**<https://moricef.github.io/tidradio-bt425-kiss-web/>** ([sources](https://github.com/moricef/tidradio-bt425-kiss)).
+Il s’annonce `K1 KISS` et APRS Connect s’y connecte directement par un canal Bluetooth LE TNC (KISS, port 0), sans
+passerelle. Sur le K1, choisir `K-PLUG` à 38 400 bauds.
+
+Les paragraphes sur `TIDRADIO KIT`, les commandes AT et les cibles `make bt-*` concernent le firmware d’origine. La
+première version du firmware libre reste dans `archives/firmware/tlsr8208` pour mémoire : ne pas l’installer.
 
 ### Avec APRS Connect et le firmware d'origine
 
@@ -159,7 +181,7 @@ Sous Linux, utiliser Bash, Make, Python 3, GCC Arm Embedded
 pour le test ARM, `qemu-system-arm` avec la machine `microbit`.
 
 ```sh
-make             # compile et vérifie le paquet
+make             # compile et vérifie build/Apps/KISSTNC.app
 make test        # recompile et exécute tous les tests
 make clean       # supprime les fichiers générés
 ```
