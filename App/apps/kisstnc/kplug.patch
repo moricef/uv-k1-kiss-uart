@@ -1,0 +1,259 @@
+--- a/kisstnc_app.c
++++ b/kisstnc_app.c
+@@ -18,19 +18,19 @@
+  *     limitations under the License.
+  */
+ 
+-/*
++/* Modified for selectable USB / K-plug operation on F4HWN v8.0.0.
+  * KISS TNC - the radio as the TNC of APRSdroid (or any KISS client) over the
+- * USB serial port (API level 3, serial_*): Bell 202 AFSK 1200 bauds on the
+- * VFO, KISS over USB. See README.md.
++ * USB-C or K-plug serial port (API level 3, serial_*): Bell 202 AFSK 1200 bauds on the
++ * VFO, KISS over serial. See README.md.
+  *
+  * RX: the APRS RX demodulator, unchanged (PA4 sampled at 9.6 kHz, band-pass,
+  * 1200/2200 Hz correlators, AGC, 3 slicers with their DPLL, NRZI, HDLC, FCS;
+  * aprsrx/test/model_rx.py is the reference). Every good AX.25 frame (FCS
+  * checked, then stripped; the same frame from another slicer dropped) is queued
+  * and sent as a KISS data frame in the next housekeeping slot, never inside the
+- * sampling loop (the USB send waits for the transfer).
++ * sampling loop (serial writes block).
+  *
+- * TX: KISS bytes are read from USB every 10 ms inside the sampling loop (the
++ * TX: KISS bytes are read from the selected port every 10 ms inside the sampling loop (the
+  * receive ring holds 256 bytes). A complete data frame waits until no slicer is
+  * inside a preamble or a frame (DCD), then is sent with p-persistence: the APRS
+  * TX modulator (BK4829 tone generator, 1200 / 2200 Hz switched at each NRZI
+@@ -43,9 +43,9 @@
+  * "ov" receive ring lapped (host data lost), "re" the host enumerated the
+  * radio again (a USB reset: RF on the cable, or the cable replugged).
+  *
+- * Keys: 1 speaker on/off (saved) · 2 send a test frame to the host over USB
++ * Keys: 1 speaker on/off (saved) · 2 send a test frame to the host
+  * (checks the link without RF) · 3 RX only: frames from the host are dropped,
+- * never transmitted (not saved) · EXIT quit.
++ * never transmitted (not saved) · 4 change port · 5 UART speed · EXIT quit.
+  */
+ 
+ #include <stdint.h>
+@@ -96,7 +96,9 @@
+ #define CYC_PER_SAMPLE (48000000u / FS)            /* 5000 */
+ #define CYC_PER_BIT    (48000000u / 1200u)         /* 40000: exact */
+ #define HOUSE_EVERY    480u    /* samples between housekeeping slots (50 ms)      */
+-#define SERIAL_EVERY   96u     /* samples between USB reads (10 ms)               */
++#define SERIAL_EVERY   96u     /* samples between serial reads (10 ms)               */
++#define KPLUG_BAUD  38400u  /* default for a programming cable */
++#define KIT_BAUD     9600u  /* TIDRADIO KIT */
+ #define BUSY_MAX       60u     /* serve housekeeping anyway after 3 s busy        */
+ #define DRAW_SLOTS     20u     /* redraw every second                             */
+ #define DUP_MS         1000u   /* the same frame from another slicer              */
+@@ -168,10 +170,11 @@
+ /* All the state in one struct, bytes first (Thumb immediate ranges). The
+  * loader zeroes the overlay at every launch. */
+ static struct {
+-    uint8_t  prevKey, spk, rxn, txFlags, persist;
++    struct { uint8_t spk, port, slow; } cfg; /* keep the v1.2 prefix */
++    uint8_t  prevKey, rxn, txFlags, persist;
+     uint8_t  slot;                     /* housekeeping slots since the last redraw */
+     uint8_t  space, ones;              /* modulator: tone, 1 run (bit stuffing)   */
+-    bool     quit, host, txReady, kIn, kEsc, redraw, sending, rxOnly;
++    bool     quit, link, txReady, kIn, kEsc, redraw, sending, rxOnly;
+     uint16_t kLen, nRx, nTx, nLost;
+     uint16_t nTo, nOv, nRe;            /* USB link events (serial_ctl)            */
+     int16_t  rssi;
+@@ -250,17 +253,19 @@
+     return (uint16_t)(ADC_DR&0x0FFFu);
+ }
+ 
+-/* ---- USB link state: host present, and the events since the last call ---- */
+-static void usbState(void){
+-    uint8_t st=g.A->serial_ctl(APP_SERIAL_USB,0);
+-    g.host=(st&APP_SERIAL_HOST)!=0;
++/* K-plug has no DTR. OK means the UART is available, even without a cable. */
++static void serialState(void){
++    bool uart=g.cfg.port==APP_SERIAL_KPLUG;
++    uint32_t baud=g.cfg.slow?KIT_BAUD:KPLUG_BAUD;
++    uint8_t st=g.A->serial_ctl(g.cfg.port,uart?baud:0);
++    g.link=(st & (uart?APP_SERIAL_OK:APP_SERIAL_HOST))!=0;
+     if(st&APP_SERIAL_TIMEOUT) g.nTo++;
+     if(st&APP_SERIAL_LOST)    g.nOv++;
+     if(st&APP_SERIAL_ENUM)    g.nRe++;
+     if(st&(APP_SERIAL_TIMEOUT|APP_SERIAL_LOST|APP_SERIAL_ENUM)) g.redraw=true;
+ }
+ 
+-/* ---- KISS out: one data frame, escaped, in 64-byte USB writes. A write the
++/* ---- KISS out: one data frame, escaped, in 64-byte writes. A write the
+  * host does not take ends the frame there: the next one starts with FEND, so
+  * the host drops the cut frame and resyncs. ---- */
+ static void kissSend(const uint8_t *f,uint16_t n){
+@@ -270,7 +275,7 @@
+     out[k++]=FEND; out[k++]=K_DATA;
+     for(uint16_t i=0;i<=n;i++){
+         if(k>=sizeof(out)-2u){
+-            if(!A->serial_write(APP_SERIAL_USB,out,k)){ usbState(); return; }
++            if(!A->serial_write(g.cfg.port,out,k)){ serialState(); return; }
+             k=0;
+         }
+         if(i==n){ out[k++]=FEND; break; }
+@@ -279,7 +284,7 @@
+         else if(b==FESC){ out[k++]=FESC; b=TFESC; }
+         out[k++]=b;
+     }
+-    if(!A->serial_write(APP_SERIAL_USB,out,k)) usbState();
++    if(!A->serial_write(g.cfg.port,out,k)) serialState();
+ }
+ 
+ /* ---- KISS in: bytes from the host into g.tx (command byte first); a data
+@@ -307,8 +312,8 @@
+     g.tx[g.kLen++]=b;
+ }
+ static void kissPoll(void){
+-    uint8_t buf[16];
+-    uint16_t n=g.A->serial_read(APP_SERIAL_USB,buf,sizeof buf);
++    uint8_t buf[64];
++    uint16_t n=g.A->serial_read(g.cfg.port,buf,sizeof buf);
+     for(uint16_t i=0;i<n;i++) kissByte(buf[i]);
+ }
+ 
+@@ -379,7 +384,7 @@
+     A->tx_mute(true);
+     A->tx_end();
+     A->set_af(APP_AF_FM);                     /* back to listening */
+-    A->audio_path(g.spk);
++    A->audio_path(g.cfg.spk);
+     g.sending=false;
+     g.nTx++;
+     g.redraw=true;
+@@ -498,12 +503,13 @@
+ __attribute__((noinline))
+ static void draw(void){
+     const app_api_t *A=g.A;
+-    char s[24], t[TEXT_MAX], *o;
++    char s[28], t[TEXT_MAX], *o;
+     A->display_clear();
+     A->status_clear();
+     A->print_inverse(T(t,T_TITLE),2,0,true,true,34);
+-    /* one capsule: TX, RX ONLY, USB or NO USB, 4 px per character */
+-    { uint8_t k=g.sending?0u:g.rxOnly?1u:g.host?2u:3u, w=0;
++    /* One capsule per port and state, 4 px per character. */
++    { uint8_t k=g.sending?0u:g.rxOnly?1u:g.link?2u:3u, w=0;
++      if(g.cfg.port==APP_SERIAL_KPLUG) k+=4u;
+       T(t,(uint16_t)(T_CAPS+k*T_CAPS_STRIDE));
+       while(t[w]) w++;
+       A->print_inverse(t,40,0,true,true,(uint8_t)(40u+4u*w)); }
+@@ -512,6 +518,8 @@
+     o=putu(put(s,T(t,T_RX)),g.nRx);
+     *putu(put(o,T(t,T_TXN)),g.nTx)='\0';
+     A->print_normal(s,0,0,0);
++    if(g.cfg.port==APP_SERIAL_KPLUG)
++        A->print_normal(T(t,g.cfg.slow?T_SLOW:T_FAST),0,0,1);
+     if(g.call[0]){                            /* "N0CALL-9 -89dBm" */
+         o=put(s,g.call); *o++=' ';
+         if(g.rssi<0){ *o++='-'; o=putu(o,(uint32_t)-g.rssi); } else o=putu(o,(uint32_t)g.rssi);
+@@ -536,7 +544,7 @@
+     A->blit_full();
+ }
+ 
+-/* ---- a test frame to the host (key 2): checks the USB link without RF.
++/* ---- a test frame to the host (key 2): checks the serial link without RF.
+  * The frame is in the assets (APZK1, NOCALL as the source, UI, the info
+  * field); the MyCall callsign replaces NOCALL only when it is a valid AX.25
+  * source, 1-6 letters or digits, as the APRS encoders require: F4XXX/P or a
+@@ -563,10 +571,19 @@
+         g.redraw=true;
+         A->backlight_on();
+         if(key==APP_KEY_EXIT) g.quit=true;
+-        else if(key==APP_KEY_1){ g.spk^=1u; A->audio_path(g.spk); }
++        else if(key==APP_KEY_1){ g.cfg.spk^=1u; A->audio_path(g.cfg.spk); }
+         else if(key==APP_KEY_2) sendTest();
+         else if(key==APP_KEY_3) g.rxOnly=!g.rxOnly;
+-        A->cfg_save(&g.spk,1);   /* staged after each key: kept across a switch-off */
++        else if(key==APP_KEY_4 || (key==APP_KEY_5 && g.cfg.port==APP_SERIAL_KPLUG)){
++            /* The API owns one port until return. Commit the new port and
++             * hand off to ourselves, carrying RX-only across this restart. */
++            /* Restart on speed change as well to discard partial KISS frames. */
++            if(key==APP_KEY_5) g.cfg.slow^=1u;
++            else g.cfg.port = g.cfg.port==APP_SERIAL_USB ? APP_SERIAL_KPLUG : APP_SERIAL_USB;
++            A->handoff("KISS TNC",&g.rxOnly,1);
++            g.quit=true;  /* even if the user must reopen from the menu */
++        }
++        A->cfg_save((const uint8_t *)&g.cfg,sizeof g.cfg);
+     }
+     g.prevKey=key;
+     if(g.quit) return;
+@@ -584,7 +601,7 @@
+     if(g.txReady && !bz && (A->rand32()&255u)<=g.persist) transmit();
+ 
+     A->backlight_update();
+-    if(++g.slot>=DRAW_SLOTS){ g.slot=0; g.redraw=true; usbState(); }
++    if(++g.slot>=DRAW_SLOTS){ g.slot=0; g.redraw=true; serialState(); }
+     if(!g.redraw) return;
+     g.redraw=false;
+     adcRestore();                /* the battery is on ADC channel 8 */
+@@ -644,12 +661,16 @@
+     const uint32_t savedRcc=RCC_APBENR1, savedDhr=DAC_DHR12R1;
+     biasOn(savedModer,savedRcc);
+     api->backlight_on();
+-    api->cfg_load(&g.spk,1);
+-    g.spk=(uint8_t)(g.spk==1u);
+-    api->audio_path(g.spk);
++    api->cfg_load((uint8_t *)&g.cfg,sizeof g.cfg);
++    if(g.cfg.port!=APP_SERIAL_KPLUG) g.cfg.port=APP_SERIAL_USB;
++    g.cfg.slow=(uint8_t)(g.cfg.slow==1u);
++    uint8_t rxOnly;
++    g.rxOnly=api->handoff_read(&rxOnly,1,NULL)==1 && rxOnly==1u;
++    g.cfg.spk=(uint8_t)(g.cfg.spk==1u);
++    api->audio_path(g.cfg.spk);
+     api->set_af(APP_AF_FM);
+     api->delay_ms(50);
+-    usbState();
++    serialState();
+     g.nTo=g.nOv=g.nRe=0;        /* count from launch, not the first claim */
+ 
+     listen();
+--- a/build.sh
++++ b/build.sh
+@@ -8,7 +8,7 @@
+ 
+ APP="$(basename "$PWD")"            # breakout, foxhunt, beacon, fm, ...
+ APP_NAME="KISS TNC"                # <-- the only per-app line
+-APP_VER="1.1"
++APP_VER="1.3"                    # modified for K-plug support
+ APP_API_MIN=3
+ APP_VMA=${APP_VMA:-0x20000280}      # pinned overlay VMA (Core/py32f071xb.ld)
+ OUT="${APP_NAME// /}"               # blob basename ("Broadcast FM" -> BroadcastFM)
+@@ -23,7 +23,7 @@
+ LDFLAGS="-nostdlib -nostartfiles -T app.ld -Wl,--defsym,APP_VMA=${APP_VMA} \
+   -Wl,--gc-sections -Wl,-Map=${APP}.map -Wl,--build-id=none -Wl,--no-warn-rwx-segments"
+ 
+-rm -f ./*.app ./*.elf ./*.bin        # drop stale artifacts so discovery is unambiguous
++rm -f "${OUT}.app" "${APP}.elf" "${APP}.bin" "${APP}_assets.bin"
+ 
+ step() { printf '\r  🔨 %-13s [%d/4] %-8s' "$APP_NAME" "$1" "$2"; }
+ trap 'printf "\r  ❌ %-13s build failed            \n" "$APP_NAME"' ERR
+--- a/gen_assets.py
++++ b/gen_assets.py
+@@ -17,8 +17,11 @@
+ 
+ a = Assets("KISSTNC")
+ a.text("T_TITLE", "KISS TNC")
+-# status capsule, by state: transmitting, RX only, host connected, none
+-a.table("T_CAPS", ["TX", "RX ONLY", "USB", "NO USB"])
++# Modified for USB / K-plug selection. Each port has four status captions.
++a.table("T_CAPS", ["TX", "RX ONLY", "USB", "NO USB",
++                   "TX UART", "RX UART", "K-PLUG", "NO UART"])
++a.text("T_SLOW", "5 Baud 9600")
++a.text("T_FAST", "5 Baud 38400")
+ a.text("T_RX", "RX ")
+ a.text("T_TXN", "  TX ")
+ a.text("T_DROP", "  lost ")
+@@ -26,7 +29,7 @@
+ a.text("T_TO", "to ")
+ a.text("T_OV", " ov ")
+ a.text("T_RE", " re ")
+-a.text("T_KEYS", "1 spk 2 test 3 RX")
++a.text("T_KEYS", "1SP 2TST 3RX 4PORT")
+ # dem_t prefix: dc, eight filter/correlator words, pm/ps, r/ks, ring; then the
+ # cosine tables, so one read initializes the whole front end (as APRS RX).
+ a.u32("DEMOD_INIT", [2048 << 4] + [0] * 8 + [64, 64] + [0] * 18)

@@ -15,6 +15,8 @@ programmation ou un adaptateur Bluetooth.
   qui fournit aussi le chargeur d’applications.
 - Ce dépôt part de [KISS TNC 1.1 du tag v8.0.0](https://github.com/armel/uv-k1-k5v3-firmware-custom/tree/v8.0.0/App/apps/kisstnc)
   et n’y ajoute que le port K‑Plug : choix du port (touche **4**) et du débit (touche **5**).
+  Toutes les différences sont dans [`kplug.patch`](App/apps/kisstnc/kplug.patch), à appliquer avec `patch -p1` depuis
+  `App/apps/kisstnc` du tag v8.0.0.
 
 C’est une version modifiée, non officielle, sans lien avec le catalogue de F4HWN. La version 1.1 du catalogue ne
 gère que l’USB.
