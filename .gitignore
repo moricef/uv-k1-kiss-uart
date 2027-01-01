@@ -8,3 +8,13 @@ __pycache__/
 # Copies de sauvegarde (la flash LilyGo peut contenir des mots de passe) et photos
 /sauvegardes/
 /photos/
+/App/apps/cwfm/*.app
+/App/apps/cwfm/*.elf
+/App/apps/cwfm/*.map
+/App/apps/cwfm/*.bin
+/App/apps/cwfm/cwfm_assets.h
+/App/apps/cwfmedit/*.app
+/App/apps/cwfmedit/*.elf
+/App/apps/cwfmedit/*.map
+/App/apps/cwfmedit/*.bin
+/App/apps/cwfmedit/cwfmedit_assets.h

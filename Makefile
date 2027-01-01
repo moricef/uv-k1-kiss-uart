@@ -1,12 +1,19 @@
 APP := App/apps/kisstnc
 OUT := build/Apps/KISSTNC.app
 
-.PHONY: all test test-link test-bt test-bt-mock bt-baud bt-info bt-profile bt-roles telink-reference test-telink clean
+.PHONY: all cwfm test test-link test-bt test-bt-mock bt-baud bt-info bt-profile bt-roles telink-reference test-telink clean
 all:
 	cd $(APP) && bash build.sh
 	cd $(APP) && python3 test/check_app.py
 	mkdir -p $(dir $(OUT))
 	cp $(APP)/KISSTNC.app $(OUT)
+
+cwfm:
+	cd App/apps/cwfm && bash build.sh
+	cd App/apps/cwfmedit && bash build.sh
+	python3 -B App/apps/cwfm/test/test_cwfm.py
+	mkdir -p build/Apps
+	cp App/apps/cwfm/CWFM.app App/apps/cwfmedit/CWFMEdit.app build/Apps/
 
 test: all
 	python3 $(APP)/test/test_tnc.py

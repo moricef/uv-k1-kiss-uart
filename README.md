@@ -8,6 +8,9 @@ programmation ou un adaptateur Bluetooth.
 
 **Débutant ? Suivre le [tuto pas à pas](TUTO.md)** : du poste au téléphone, avec le module Bluetooth TIDRADIO.
 
+**Aussi dans ce dépôt : [CW FM](App/apps/cwfm/README.md)**, messages Morse tout prêts, audibles en FM
+([télécharger](https://github.com/moricef/uv-k1-kiss-uart/releases/tag/cwfm-v1.0)).
+
 ## D’où vient cette application
 
 - **KISS TNC** est l’œuvre de Johan Denoyer, F4WAT ([jdenoy](https://github.com/jdenoy)).
